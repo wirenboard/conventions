@@ -75,14 +75,14 @@ Unlike the value topic, `/on` is **not** retained — it carries a command, not 
 |---                                                          |---  |
 | `/devices/+/meta` and `/devices/+/meta/+`                   | yes |
 | `/devices/+/controls/+/meta` and `/devices/+/controls/+/meta/+` | yes |
-| `/devices/+/controls/+`                                     | yes, except `pushbutton` |
+| `/devices/+/controls/+`                                     | yes |
 | `/devices/+/controls/+/on`                                  | **no** |
 
 Values and metadata are published with the `retained` flag so that a client connecting later immediately receives the current state of the system instead of waiting for the next update.
 
 Messages published to `/on` must **not** be retained. A retained command would be redelivered to the driver on every reconnect and would re-apply an outdated value.
 
-`pushbutton` is stateless, so its value messages are published without the `retained` flag.
+`pushbutton` has no state, and a driver may publish its value without the `retained` flag. Drivers differ here, and some of them publish it retained, so a client must not treat a retained `1` received on subscription as a fresh press.
 
 The Conventions do not prescribe a QoS level, and existing drivers use different ones, so a client must not expect any particular QoS.
 
@@ -116,6 +116,15 @@ The topic contains all meta information in one JSON
 }
 ```
 English title could be published in `/devices/+/meta/name` for backward compatibility with old conventions.
+
+`<device>` in the topic path and the title are different things:
+
+* `<device>` is the identifier of the device. It follows the naming rules of [1.2](#12-naming-conventions-2024) and does not change.
+* `title` (and the legacy `/meta/name`) is the human-readable name shown in the user interface. It does not have to match `<device>` and may contain spaces, punctuation and any language.
+
+If a driver publishes both `title` and `/meta/name`, `/meta/name` should contain the same text as `title.en`. A client shows the title in the user's language, falls back to `title.en`, then to `/meta/name`, and finally to `<device>` itself. The same applies to controls: `/devices/+/controls/+/meta/name` corresponds to the control's `title.en`.
+
+For example, the network connection devices of `wb-nm-helper`, such as `/devices/system__networks__91f1c71d-2d97-4675-886f-ecbe52b8451e`, use a UUID as `<device>` and publish only `/meta/name` = `Network Connection wb-eth0`, without the JSON `/meta`; the web interface shows the name, not the identifier.
 
 
 #### 2.2. Controls's `/meta` topic
@@ -193,7 +202,6 @@ A subtopic contains a **bare scalar value, not JSON**: the payload of `/devices/
 
 | Subtopic                               | Key in JSON `/meta`     | Payload |
 |---                                     |---                      |---      |
-| `/devices/+/meta/driver`               | `driver`                | string  |
 | `/devices/+/meta/name`                 | device's `title.en`     | string  |
 | `/devices/+/controls/+/meta/type`      | `type`                  | control type name, e.g. `range` |
 | `/devices/+/controls/+/meta/name`      | control's `title.en`    | string  |
@@ -207,7 +215,7 @@ A subtopic contains a **bare scalar value, not JSON**: the payload of `/devices/
 
 `/meta/error` is listed here for completeness, but it is not a legacy topic: it is the usual place for the error state, see section 4.
 
-There is no subtopic for `title` with several languages, `enum` and `hidden` — these keys exist only in the JSON `/meta` topic.
+Clients do not read subtopics for `driver`, `title`, `description`, `enum` and `hidden`. Some libraries define names for such subtopics (e.g. `meta/title`, `meta/description` and `meta/enum` in `wbgong`), but the web interface ignores them, so these keys must be published in the JSON `/meta` topic.
 
 A new driver should publish the JSON `/meta` topic. Publishing both forms is allowed, and drivers that must stay compatible with old clients do publish both; in that case the driver is responsible for keeping them consistent, since for a client the value that arrives last wins.
 
@@ -220,16 +228,17 @@ The control's type defines the payload format of the control's topic — and of 
 | Type          | Payload         | Web interface representation |
 |---            |---              |---                           |
 | `switch`      | `0` or `1`      | toggle                       |
+| `wo-switch`   | `0` or `1`      | toggle                       |
 | `alarm`       | `0` or `1`      | alert indicator              |
 | `pushbutton`  | `1`             | button                       |
 | `range`       | number          | slider                       |
 | `rgb`         | `R;G;B`         | color picker                 |
 | `text`        | any string      | text, input field if writable |
-| `unixtime`    | integer         | date and time picker         |
+| `local_time`  | integer         | date and time picker         |
 | `w1-id`       | 64-bit unsigned integer | formatted identifier |
 | `value`       | float           | number, input field if writable |
 
-If `readonly` is not set, the control is writable for `switch`, `pushbutton`, `range`, `rgb` and `unixtime`, and read-only for `alarm`, `text`, `w1-id`, `value` and the deprecated type-specific value controls.
+If `readonly` is not set, the control is writable for `switch`, `wo-switch`, `pushbutton`, `range`, `rgb` and `local_time`, and read-only for `alarm`, `text`, `w1-id`, `value` and the deprecated type-specific value controls.
 
 A control with `enum` in its metadata is shown as a drop-down list instead of the representation above, see the "Enum" section below.
 The deprecated type-specific value controls listed at the end of this section behave like `value`.
@@ -253,16 +262,16 @@ A control that indicates whether an alarm is active.
 A stateless push button
 * Meta topic value: pushbutton
 * Possible values: 1
-* The control has no state, so its messages are published without the `retained` flag, see [1.5](#15-retained-flag)
+* The control has no state, so the value of its topic carries no information; it may be published without the `retained` flag, see [1.5](#15-retained-flag)
 
 #### Range
 A numeric control shown as a slider.
 * Meta topic value: range
 * Possible values: numbers from ```min``` to ```max```
 
-```min```, ```max``` and ```precision``` are taken from the control's metadata, see [2.2](#22-controlss-meta-topic). If they are omitted, the defaults documented there apply: ```min``` is 0 and ```max``` is 10^9. ```precision``` is the step of the slider; if it is omitted the step is 1, so the control accepts integers only.
+```min```, ```max``` and ```precision``` are taken from the control's metadata, see [2.2](#22-controlss-meta-topic). If they are omitted, the defaults documented there apply: ```min``` is 0 and ```max``` is 255. ```precision``` is the step of the slider; if it is omitted the step is 1, so the control accepts integers only.
 
-A driver should publish ```min``` and ```max``` explicitly rather than rely on the defaults: a slider spanning the whole default interval is useless in the user interface.
+A driver should always publish ```min``` and ```max``` explicitly rather than rely on the defaults: clients and drivers have not always agreed on them (for example, `wb-mqtt-serial` uses 65535 as the default ```max``` for its own range controls), and a slider with a wrong interval is useless in the user interface.
 
 Different values can be set by publishing to ```/on``` a number that is in range from ```min``` to ```max``` and is a multiple of ```precision```.
 
@@ -409,11 +418,13 @@ The payload is a combination of the following flags, in any order, without separ
 - `w` - write to device error
 - `p` - read period miss
 
-An empty payload means there is no error. The topic is retained, like any other metadata, so a driver must publish an empty payload to clear an error rather than simply stop publishing.
+An empty payload means there is no error. The topic is retained, like any other metadata, so a driver must publish an empty payload to clear an error rather than simply stop publishing. Because an empty retained payload deletes the retained message, a client that subscribes after the error was cleared receives no `/meta/error` at all: a missing topic also means there is no error. If the driver keeps the `error` key in the JSON `/meta`, it is republished with an empty string.
 
 An error does not change the control's value topic, and the control is neither removed nor emptied. The control's topic keeps the last known good value, and clients must keep treating it as the last known value rather than as the current one. The web interface keeps showing that value and marks the control as faulty: `r` and `w` are shown as an error highlight, `p` as a separate poll warning.
 
-The order of publishing is significant:
-- when setting `r`, the control's topic must already contain the last known good value;
-- after a successful read, the `r` flag is removed first and the new value is published after that, so that a client never sees a fresh value together with a stale read error;
+Recommended order of publishing:
+- when setting `r`, the control's topic should already contain the last known good value;
+- after a successful read, it is preferable to remove the `r` flag first and publish the new value after that, so that a client does not see a fresh value together with a stale read error;
 - the `w` flag is removed only after a successful write, regardless of whether reading succeeds.
+
+Existing drivers do not follow this order consistently: `wb-mqtt-serial`, for example, often publishes the new value before clearing `r`. A client must therefore not rely on the order and should treat the value and the error state as two independent topics, each holding its latest state.

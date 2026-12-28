@@ -3,9 +3,10 @@ Conventions (1.5.1) stable; urgency=medium
   * Describe /on topic, retained flag, removal of devices and controls
   * Describe legacy /meta/<key> subtopics and their payload format
   * Clarify readonly default, enum presentation, range vs value and error behaviour
-  * Fix units applicability: it is meaningful for range too, not only for value
+  * Describe /meta/name and how a device title relates to the device identifier
+  * Describe the order of error and value publishing as a recommendation
 
- -- Andrey Radionov <andrey.radionov@struhe.com>  Fri, 07 Aug 2026 12:00:00 +0300
+ -- Andrey Radionov <andrey.radionov@struhe.com>  Mon, 28 Dec 2026 12:00:00 +0300
 
 Conventions (1.5.0) stable; urgency=medium
 
